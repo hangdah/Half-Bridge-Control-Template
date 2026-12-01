@@ -4,14 +4,23 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目概述
 
-TI C2000 (TMS320F28335) 微逆变器 Boost 升压变换器控制程序**模板**（`dah_boost_template`）。CCS 12.8.0 工程，TI CGT 22.6.1.LTS，COFF 格式，FPU32 硬件浮点。
+TI C2000 (TMS320F28335) 半桥控制程序**模板**（`dah_halfbridge_control_template`），由 Boost 升压变换器控制模板逐步迁移。CCS 12.8.0 工程，TI CGT 22.6.1.LTS，COFF 格式，FPU32 硬件浮点。
+
+### 当前迁移范围
+
+当前已统一半桥模板命名，启动和后台流程展开到 `main.c`。采样数据、初始化和处理集中在 ADC 模块，通道改为 `CH1`～`CH4`，峰值 CH4 修正为使用自身标定。控制公式、硬件配置与默认参数保持原有实现；具体应用的算法适配和半桥硬件验证尚待开展。下文记录的是继承的 Boost 源码结构与参数，不代表半桥默认配置或验证结果。
+
+- `main.c` 直接执行初始化、时基启动和后台服务；保留 `HalfBridgeController` 和 `GetHalfBridgeHandle()`，不再通过应用包装函数转发。
+- 半桥的具体拓扑、驱动极性、调制方式、控制目标和采样接线尚待确认，不自行假设为某一种半桥应用。
+- 后续修改需先确认上下管 PWM 互补关系、死区、ADC 映射、启动流程和故障关断方式，再处理控制算法、参考值、限幅及参数。
+- Boost 的 PI/SMC 模型与历史实验结果不能直接作为半桥控制依据；已有 ePWM 死区配置不代表半桥适配完成。
 
 ## 构建与调试
 
 - **IDE**: Code Composer Studio 12.8.0，打开 `.ccsproject` 即可导入工程
-- **CCS 项目名**: `dah_boost_template`（见 `.project`）。注意 `.launches/dah_boost_v5_for_double_direction.launch` 是旧工程遗留的启动配置，名称不代表本工程
+- **CCS 项目名**: `dah_halfbridge_control_template`（见 `.project`）。`.launches/` 中启动配置的工程引用已同步为当前名称，历史配置保留为 `_legacy.launch`
 - **编译器**: TI C2000 CGT 22.6.1.LTS (`D:/apps/ccstudio/ccs/tools/compiler/ti-cgt-c2000_22.6.1.LTS`)
-- **输出**: `Debug/dah_boost_template.out`
+- **输出**: 按当前工程名重新生成构建文件后应为 `Debug/dah_halfbridge_control_template.out`；现有 `Debug/dah_boost_template.out` 等为历史产物，不代表半桥版本
 - **调试器**: XDS100v1 USB JTAG (`targetConfigs/TMS320F28335.ccxml`，注意是 v1 不是 v2)
 - **构建**: CCS IDE 中点 Build，或命令行在 `Debug/` 目录下执行 `make`（依赖 CCS 生成的 makefile）
 
@@ -29,16 +38,16 @@ TI C2000 (TMS320F28335) 微逆变器 Boost 升压变换器控制程序**模板**
 
 ### 核心设计模式：句柄架构 (Handle-based Architecture)
 
-全部控制状态封装在 `BoostController` 结构体（`APP/APP_Libraries/function.h:143-149`），包含四个子结构：
+全部控制状态封装在 `HalfBridgeController` 结构体（`APP/APP_Libraries/function.h`），包含四个子结构：
 
 | 子结构 | 用途 |
 |--------|------|
-| `BoostFlags` | 状态机状态(`StateM`)、故障标志(`Error`)、控制标志 |
+| `Flags` | 状态机状态(`StateM`)、故障标志(`Error`)、控制标志 |
 | `PwmValues` | PWM 频率/占空比/TBPRD/死区参数 |
-| `AdcValues` | 采样值：`IL`(电感电流)、`Vout`(输出电压)、`Vin`(输入电压)、`Iout`(输出电流) + 标定系数 |
+| `AdcValues` | 定义于 `adc.h`：`CH1`～`CH4` 数值、独立标定系数和峰值/谷值滤波历史 |
 | `ControlValues` | 控制信号：`V_Loop`/`I_Loop` (`PIController`)、`I_SMC_Loop` (`SMController`)、`V_Ref`/`I_Ref`/`u`、占空比限幅 |
 
-`APP/boost_app.c` 中定义全局静态实例 `boost_converter`，通过 `GetBoostHandle()` getter 供各中断服务函数访问（adc.c, timer0.c, timer1.c）。
+`main.c` 中定义文件私有的静态实例 `halfbridge_converter` 和 `GetHalfBridgeHandle()` getter；Getter 声明统一放在 `function.h`，供各中断服务函数访问（adc.c, timer0.c, timer1.c）。
 
 ### 控制策略
 
@@ -69,25 +78,25 @@ TI C2000 (TMS320F28335) 微逆变器 Boost 升压变换器控制程序**模板**
 - `sat()` 为边界层饱和函数，在 ±Phi 范围内线性，范围外硬切换，消除抖振
 - 参数: `K=0.05`, `Phi=0.5`, 输出限幅 [0.1, 0.7]
 - 关键函数: `SMC_Init()` / `SMC_Reset()` / `SMC_Compute()`（均位于 `APP/function.c`）
-- 注意: Vin 当前恒为 0（未采样，见 ADC 通道映射），SMC 需要 Vin 传感器接入才能正确计算 D_eq
+- 注意: 当前源码已从 ADC 结果计算 Vin；半桥迁移前仍需核对实际采样接线与标定，并重新审查上述 Boost 等效控制关系
 
 **双点采样** (ePWM 触发 ADC):
 - 谷值采样: SEQ1, SOCA 在 TBCTR=0 触发 → `Process_Valley_Samples()`（读 RESULT0-3）
 - 峰值采样: SEQ2, SOCB 在 TBCTR=PRD 触发 → `Process_Peak_Samples()`（读 RESULT4-7）
 - **两个 SEQ 中断都会完整执行 采样 → `Control_Loop_Compute()` → `PWM_Update()`**，即每个 PWM 周期快速环跑 2 次
 - ADC 结果经 IIR 低通滤波 (`IIR_ALPHA=0.001f`) 和线性标定转为物理量（物理量 = Gain × ADC电压 + Offset）
-- 同步采样模式 (`SMODE_SEL=1`)：每个 CONV 同时采 A/B 两路，A 路结果 → RESULTn，B 路结果 → RESULTn+4
+- 同步采样模式 (`SMODE_SEL=1`)：实际硬件通道与结果寄存器的对应关系需结合 `APP/adc.c` 和目标板接线核对，不能仅凭变量名推断
 
-**ADC 通道映射** (同步采样，SEQ1 与 SEQ2 通道选择相同):
+**当前采样处理函数的结果使用关系**（不作为半桥硬件接线定义）:
 
-| 转换位 | 通道 (同步对) | 物理量 | ADCRESULT | 状态 |
-|--------|--------------|--------|-----------|------|
-| CONV00/04 | A0 / B0 | IL (电感电流) | RESULT0/4 | **已使用**（谷值读 RESULT0，峰值读 RESULT4） |
-| CONV01/05 | A1 / B1 | Vout (输出电压) | RESULT1/5 | **已使用** |
-| CONV02/06 | A0 / B0 | (同 IL，冗余) | RESULT2/6 | 已读取、已滤波，但未使用 |
-| CONV03/07 | A1 / B1 | (同 Vout，冗余) | RESULT3/7 | 已读取、已滤波，但未使用 |
+| 通用通道 | 谷值处理读取 | 峰值处理读取 | 原应用默认用途 |
+|----------|--------------|--------------|----------------|
+| `CH1` | `ADCRESULT0` | `ADCRESULT4` | `IL` |
+| `CH2` | `ADCRESULT1` | `ADCRESULT5` | `Vout` |
+| `CH3` | `ADCRESULT2` | `ADCRESULT6` | `Vin` |
+| `CH4` | `ADCRESULT3` | `ADCRESULT7` | `Iout` |
 
-`Vin` 和 `Iout` 在采样函数中被赋值为 `0.0f`，标定系数也为 0 — **这两个传感器尚未接入**。注意：`Iout` 恒为 0 使 `ShortOff()` 短路保护永远无法触发。
+`ADC_Values_Init(AdcValues *)` 在控制器清零后、`Control_Init()` 前调用，配置四路标定并清除数值和两组滤波历史。峰值/谷值处理函数位于 `adc.c`，只接收 `AdcValues *`，共用内部单通道滤波标定运算，滤波历史仍相互独立。峰值 CH4 已修正为使用 `CH4_Gain/CH4_Offset`。算法和保护保留局部物理量名称及上表默认映射；串口仍输出 `CH3,CH2,CH1,CH4`。实际传感器接线及标定仍需硬件确认。
 
 ### 中断系统架构
 
@@ -95,7 +104,7 @@ TI C2000 (TMS320F28335) 微逆变器 Boost 升压变换器控制程序**模板**
 |--------|---------|------|------|
 | ADC SEQ1/SEQ2 | PIE Group1 INT6 | PWM 同步，每周期 2 次 (20kHz) | **快速环**: ADC 采样 → 双环 PI 计算 → PWM 更新 |
 | CPU Timer1 | XINT13 (CPU) | 5ms (150MHz, 5000μs) | **慢速环**: 状态机 `State_M` |
-| CPU Timer0 | PIE Group1 INT7 | 10ms 配置（main.c 未调用 `Timer0_Init`） | 备用快速环（未启用；ISR 仅调 `Adc_Sample_Process`=谷值采样，PI/PWM 更新被注释） |
+| CPU Timer0 | PIE Group1 INT7 | 10ms 配置（main.c 未调用 `Timer0_Init`） | 备用快速环（未启用；ISR 直接调用 `Process_Valley_Samples(&p->adc)`，PI/PWM 更新被注释） |
 
 中断优先级: ADC (CPU INT1) > Timer1 (CPU INT13)
 
@@ -111,7 +120,7 @@ Init → Wait(1.5s延时) → Rise(参考斜坡) → Run(正常运行) → Err(�
 
 - **Init**: 清除故障标志，转 Wait
 - **Wait**: 延时约 1.5s（300 次 × 5ms Timer1），等待电源稳定，转 Rise
-- **Rise**: 按 `CtrlMode` 斜坡——双环 `V_Ref` 0→24V（步长 0.1V/5ms）；单环 `I_Ref` 0.6→2.4A；开环 `u` 0.1→0.3。首次进入时复位 PI/SMC 并使能 PWM，斜坡完成后转 Run
+- **Rise**: 按 `CtrlMode` 斜坡——双环 `V_Ref` 12→24V（步长 0.24V/5ms）；单环 `I_Ref` 0.6→2.0A；开环 `u` 0.1→0.5。这些均为原 Boost 参数。首次进入时复位 PI/SMC 并使能 PWM，斜坡完成后转 Run
 - **Run**: 正常运行，快速 PI 环在 ADC 中断中持续运行（当前 ISR 中无慢速保护）
 - **Err**: 关闭 PWM，锁死（需复位恢复）
 
@@ -122,7 +131,7 @@ Init → Wait(1.5s延时) → Rise(参考斜坡) → Run(正常运行) → Err(�
 | 软件 OCP | IL > 15A (Run态) | 100 次 (500ms) | `SwOCP()` via `SlowP()` |
 | 软件 OVP | Vout > 150V | 20 次 (100ms) | `SwOVP()` via `SlowP()` |
 | 软件 UVP | Vout < 25V (Run态) | 100 次 (500ms) | `SwUVP()` via `SlowP()` |
-| 输出短路 | Iout > 15A && Vout < 7.5V | 立即 | `ShortOff()`（依赖 Iout 采样，当前无法触发） |
+| 输出短路 | Iout > 15A && Vout < 7.5V | 立即 | `ShortOff()`（依赖 Iout 采样，当前未接入主流程） |
 | 硬件 TZ | TZ1 引脚 + 软件 `TZFRC.OST` | 单次触发 | ePWM 硬件关断 (TZ_FORCE_LO) |
 
 ⚠️ `SlowP()` 和 `ShortOff()` 当前都**未被任何中断调用** → 软件保护实际不生效，目前仅靠硬件 TZ1。
@@ -130,7 +139,7 @@ Init → Wait(1.5s延时) → Rise(参考斜坡) → Run(正常运行) → Err(�
 
 ### 其他模块
 
-- **MPPT** (`APP/mppt.c` + `mppt.h`): 扰动观察法 (P&O) 数据结构和函数，**未集成**到 Boost 控制环路
+- **MPPT** (`APP/mppt.c` + `mppt.h`): 扰动观察法 (P&O) 数据结构和函数，**未集成**到当前控制环路
 - **exit** (`APP/exit.c`): XINT1 外部中断/按键初始化（GPIO12），main.c 未调用
 - **LED** (`APP/led.c` + `led.h`): GPIO64-68 (LED5-1) 与 GPIO10-11 (LED6-7)；Timer1 ISR 中 LED1 每 5ms 翻转，采样函数中 LED2 翻转
 
@@ -141,31 +150,29 @@ Init → Wait(1.5s延时) → Rise(参考斜坡) → Run(正常运行) → Err(�
 - PI 参数: `V_Ki=113.5965`, `V_Kp=0.4911`；`I_Ki=3155105.4373/TBPRD`, `I_Kp=832.1417/TBPRD`；`Ki_Ts=Ki*Ts` 预乘
 - 电压环限幅: OutMax=9.0 (I_Ref 上限 9A), OutMin=0；误差钳位 ±5V
 - 死区: `pwm.DeadTime=1`（意图单位为 SYSCLKOUT 周期），但实际写入 `DBRED=DBFED=150` 个 TBCLK → 约 1µs @150MHz（HSPCLKDIV=CLKDIV=1）
-- 标定系数: IL_Gain=-3.6458, IL_Offset=6.1978；Vout_Gain=16.311, Vout_Offset=-0.7392
+- 标定系数: `CH1/CH4_Gain=-3.6458`, `CH1/CH4_Offset=6.1978`；`CH2/CH3_Gain=16.311`, `CH2/CH3_Offset=-0.7392`，位于 `ADC_Values_Init()`
 
 ### 文件依赖关系
 
 ```
-main.c
- └── boost_app.h → 应用初始化、调度启动和后台任务
-
-boost_app.c
- ├── function.h → BoostController 定义和控制初始化
- ├── adc.h      → ADC_Init(), adc_isr()
+main.c → 直接执行启动流程和后台循环，保存私有控制器实例并定义 Getter
+ ├── function.h → HalfBridgeController、Getter 声明和控制初始化
+ ├── adc.h      → AdcValues、ADC_Values_Init()、峰值/谷值采样、ADC_Init()、adc_isr()
  ├── timer1.h   → Timer1_Init(), Timer1_Start()
  ├── epwm.h     → EPWM1_Init() 和时基控制
  ├── led.h      → LED_Init()
  ├── dac.h      → DAC 调试初始化和后台服务
  └── sci.h      → SCI-A初始化和后台轮询通信
 
-adc.c / timer0.c / timer1.c  → 通过 GetBoostHandle() 获取 BoostController 指针
-function.c → 所有控制核心逻辑 (PI/SMC/保护/状态机/PWM更新)
+adc.c / timer0.c / timer1.c  → 通过 GetHalfBridgeHandle() 获取 HalfBridgeController 指针
+adc.c      → ADC 硬件初始化、通用通道初始化、滤波标定与中断
+function.c → 控制核心逻辑 (PI/SMC/保护/状态机/PWM更新)
 exit.c     → XINT1 外部中断 (未使用)
 ```
 
 ### 编码注意事项
 
-- 时间关键函数使用 `#pragma CODE_SECTION(func, ".TI.ramfunc")` 放置到 RAM 运行（Flash 构建时由 boost_app.c 的 memcpy 从 FLASHD 拷贝到 RAML0）
+- 时间关键函数使用 `#pragma CODE_SECTION(func, ".TI.ramfunc")` 放置到 RAM 运行（Flash 构建时由 main.c 的 memcpy 从 FLASHD 拷贝到 RAML0）
 - 寄存器访问需 `EALLOW`/`EDIS` 保护
 - ADC 结果低 4 位为无效位，需 `>> 4` 右移获取 12 位值
 - COFF 格式（非 ELF），`.cproject` 中 `OUTPUT_FORMAT=COFF`

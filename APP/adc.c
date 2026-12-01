@@ -12,12 +12,8 @@
 #include "sci.h"
 #include "DSP2833x_Device.h"
 #include "DSP2833x_Examples.h"
+#include <string.h>
 
-// --- 模块化重构核心 ---
-// 声明在 main.c 中定义的外部 "getter" 函数
-// 这使得本文件可以安全地访问到主控制器句柄
-extern BoostController* GetBoostHandle(void);
-// ----------------------
 
 
 // ADC_Init 函数保持不变，因为你要求不修改初始化代码
@@ -66,15 +62,107 @@ void ADC_Init(void)
     EDIS;
 }
 
+/**
+ * @brief Initialize channel values, calibration and independent filter histories.
+ * @note Default gains and offsets are inherited from the original platform.
+ */
+void ADC_Values_Init(AdcValues *adc)
+{
+    memset(adc, 0, sizeof(*adc));
+    adc->CH1_Gain   = -3.6458f;
+    adc->CH1_Offset =  6.1978f;
+    adc->CH2_Gain   =  16.311f;
+    adc->CH2_Offset = -0.7392f;
+    adc->CH3_Gain   =  16.311f;
+    adc->CH3_Offset = -0.7392f;
+    adc->CH4_Gain   = -3.6458f;
+    adc->CH4_Offset =  6.1978f;
+}
+
+#pragma CODE_SECTION(ADC_FilterAndCalibrate, ".TI.ramfunc")
+static inline float ADC_FilterAndCalibrate(float raw, float *filtered,
+                                           float gain, float offset)
+{
+    const float ADC_Transform = 3.0f/4095.0f;
+
+    *filtered = (raw * ADC_Transform) * IIR_ALPHA + (1.0f - IIR_ALPHA) * *filtered;
+    return gain * *filtered + offset;
+}
+
+//=================================================================================================
+// Process_Valley_Samples
+//=================================================================================================
+/**
+ * @brief     处理在PWM周期波谷(TBCTR=0)时刻采样的ADC结果。
+ * @details   该函数应在ADC SEQ1中断中调用。它读取原始的12位ADC转换结果，应用一阶IIR
+ *            低通滤波器以减少噪声，按各通道标定系数换算数值，并更新
+ *            通道对象中相应的变量。
+ * @param[inout] adc Channel data, calibration and filter histories.
+ * @note Peak and valley filter histories are stored independently in adc.
+ */
+#pragma CODE_SECTION(Process_Valley_Samples, ".TI.ramfunc")
+void Process_Valley_Samples(AdcValues *adc)
+{
+    // Keep the original result-register mapping and read order.
+    float Raw_Result_0 = (float)(AdcRegs.ADCRESULT0 >> 4);
+    float Raw_Result_1 = (float)(AdcRegs.ADCRESULT1 >> 4);
+    float Raw_Result_2 = (float)(AdcRegs.ADCRESULT2 >> 4);
+    float Raw_Result_3 = (float)(AdcRegs.ADCRESULT3 >> 4);
+
+    adc->CH1 = ADC_FilterAndCalibrate(Raw_Result_0,
+                                      &adc->ValleyFilter.CH1,
+                                      adc->CH1_Gain, adc->CH1_Offset);
+    adc->CH2 = ADC_FilterAndCalibrate(Raw_Result_1,
+                                      &adc->ValleyFilter.CH2,
+                                      adc->CH2_Gain, adc->CH2_Offset);
+    adc->CH3 = ADC_FilterAndCalibrate(Raw_Result_2,
+                                      &adc->ValleyFilter.CH3,
+                                      adc->CH3_Gain, adc->CH3_Offset);
+    adc->CH4 = ADC_FilterAndCalibrate(Raw_Result_3,
+                                      &adc->ValleyFilter.CH4,
+                                      adc->CH4_Gain, adc->CH4_Offset);
+}
+
+//=================================================================================================
+// Process_Peak_Samples
+//=================================================================================================
+/**
+ * @brief     处理在PWM周期波峰(TBCTR=PRD)时刻采样的ADC结果。
+ * @details   该函数应在ADC SEQ2中断中调用。与 Process_Valley_Samples 处理逻辑相同。
+ * @param[inout] adc Channel data, calibration and filter histories.
+ */
+#pragma CODE_SECTION(Process_Peak_Samples, ".TI.ramfunc")
+void Process_Peak_Samples(AdcValues *adc)
+{
+    // Keep the original result-register mapping and read order.
+    float Raw_Result_4 = (float)(AdcRegs.ADCRESULT4 >> 4);
+    float Raw_Result_5 = (float)(AdcRegs.ADCRESULT5 >> 4);
+    float Raw_Result_6 = (float)(AdcRegs.ADCRESULT6 >> 4);
+    float Raw_Result_7 = (float)(AdcRegs.ADCRESULT7 >> 4);
+
+    adc->CH1 = ADC_FilterAndCalibrate(Raw_Result_4,
+                                      &adc->PeakFilter.CH1,
+                                      adc->CH1_Gain, adc->CH1_Offset);
+    adc->CH2 = ADC_FilterAndCalibrate(Raw_Result_5,
+                                      &adc->PeakFilter.CH2,
+                                      adc->CH2_Gain, adc->CH2_Offset);
+    adc->CH3 = ADC_FilterAndCalibrate(Raw_Result_6,
+                                      &adc->PeakFilter.CH3,
+                                      adc->CH3_Gain, adc->CH3_Offset);
+    adc->CH4 = ADC_FilterAndCalibrate(Raw_Result_7,
+                                      &adc->PeakFilter.CH4,
+                                      adc->CH4_Gain, adc->CH4_Offset);
+}
+
 #pragma CODE_SECTION(adc_isr, ".TI.ramfunc")
 interrupt void adc_isr(void)
 {
-    BoostController *p = GetBoostHandle();
+    HalfBridgeController *p = GetHalfBridgeHandle();
 
     if (AdcRegs.ADCST.bit.INT_SEQ1 == 1)
     {
         // 1. ADC采样
-        Process_Valley_Samples(p);
+        Process_Valley_Samples(&p->adc);
         // 2. 环路计算
         Control_Loop_Compute(p);
         // 3. PWM更新
@@ -89,7 +177,7 @@ interrupt void adc_isr(void)
     else if (AdcRegs.ADCST.bit.INT_SEQ2 == 1)
     {
         // 1. ADC采样
-        Process_Peak_Samples(p);
+        Process_Peak_Samples(&p->adc);
         // 2. 环路计算
         Control_Loop_Compute(p);
         // 3. PWM更新
@@ -103,12 +191,12 @@ interrupt void adc_isr(void)
     }
 
 #if SCI_COMM_ENABLE
-    // data_1~data_4当前依次映射IL、I_Ref、Duty和Vout
+    // Preserve CSV column order: CH3, CH2, CH1, CH4.
     SCIA_Debug_Capture(&SCIA_Debug_1,
-                       p->adc.Vin,
-                       p->adc.Vout,
-                       p->adc.IL,
-                       p->adc.Iout);
+                       p->adc.CH3,
+                       p->adc.CH2,
+                       p->adc.CH1,
+                       p->adc.CH4);
 #endif
 
     PieCtrlRegs.PIEACK.all = PIEACK_GROUP1;

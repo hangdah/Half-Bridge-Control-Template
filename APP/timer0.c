@@ -9,10 +9,6 @@
 #include "function.h" // 包含模块化后的头文件
 #include "led.h"
 
-// --- 模块化重构核心 ---
-// 声明在 main.c 中定义的外部 "getter" 函数
-extern BoostController* GetBoostHandle(void);
-// ----------------------
 
 // Timer0_Init 函数保持不变
 void Timer0_Init(float Freq, float Period)
@@ -48,11 +44,11 @@ interrupt void Timer0_IRQn(void)
 {
     // --- 模块化重构核心 ---
     // 获取指向主控制器的指针
-    BoostController *p = GetBoostHandle();
+    HalfBridgeController *p = GetHalfBridgeHandle();
     // ----------------------
 
     // 调用模块化的函数并传入指针
-    Adc_Sample_Process(p);
+    Process_Valley_Samples(&p->adc);
 
     // 注意：在这个设计中，PI控制器和PWM更新通常在ADC中断中完成。
     // 如果你确实需要Timer0作为主控制中断，你需要将PI和PWM更新调用移到这里。

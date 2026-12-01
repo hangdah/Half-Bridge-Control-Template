@@ -1,23 +1,32 @@
-# dah_boost_template
+# dah_halfbridge_control_template
 
-基于 TI C2000 **TMS320F28335** 的 Boost 升压变换器数字控制工程模板。工程使用 Code Composer Studio（CCS）开发，围绕 ePWM、ADC、CPU Timer、Trip-Zone、SCI 和外部 DAC 搭建了完整的控制程序框架，适合用于 Boost 功率级的开环调试、闭环控制算法开发和实验平台验证。
+基于 TI C2000 **TMS320F28335** 的半桥数字控制工程模板，由原 Boost 升压变换器控制模板逐步迁移而来。工程使用 Code Composer Studio（CCS）开发，保留 ePWM、ADC、CPU Timer、Trip-Zone、SCI 和外部 DAC 等基础模块，作为后续半桥控制开发的起点。
+
+## 当前迁移状态
+
+当前已统一半桥模板命名，启动和后台流程直接放入 `main.c`。采样统一为 `CH1`～`CH4` 并集中在 ADC 模块；保留原标定参数，修正峰值 CH4 误用电压标定的问题，控制公式和硬件配置保持原有实现。下文的默认参数、控制模式和运行流程均描述继承的 Boost 源码现状，不代表已验证的半桥配置。
+
+- `.project` 中的工程名为 `dah_halfbridge_control_template`；`main.c` 直接展示启动和后台流程，并保存私有控制器实例，各中断通过 `GetHalfBridgeHandle()` 获取同一个 `HalfBridgeController` 对象。
+- 原 Boost 平台的开环和 PI 闭环验证结果仅作历史参考；半桥 PWM、采样、控制算法及保护尚未完成适配与硬件验证。
+- 后续需结合实际半桥拓扑和驱动电路确认 PWM 引脚、上下管极性、互补关系、死区、调制方式、采样映射、启动流程和故障关断方式，再调整控制模型与参数。
+- 当前不预设半桥的具体应用、调制策略或控制目标；这些内容将在后续代码修改前确认。
 
 > 本项目直接控制功率器件，错误的采样标定、PWM 极性、占空比或保护配置可能损坏硬件。首次运行请断开功率级或禁止 PWM 输出，确认波形和保护逻辑后，再使用限流电源进行低压测试。
 
-## 工程特点
+## 继承的工程框架
 
 - 面向 TMS320F28335，系统时钟为 150 MHz，使用硬件 FPU32。
 - ePWM1 工作在增减计数模式，默认开关频率为 20 kHz，占空比限制为 0.1～0.7。
 - ePWM 在计数器谷值和峰值分别触发 ADC，实现每个 PWM 周期两次同步采样和控制计算。
 - 支持开环、电流单环、电压电流双环三种控制结构。
 - 电流内环和电压外环均提供 PI/滑模控制（SMC）选择，其中 PI 为默认环路算法。
-- 开环、电流单环 PI 和电压电流双环 PI 均已在配套实验平台完成验证；SMC 尚未进行硬件验证。
+- 开环、电流单环 PI 和电压电流双环 PI 曾在原 Boost 实验平台完成验证；SMC 尚未进行硬件验证，半桥控制尚未验证。
 - 提供上电等待、软启动、运行和故障锁定状态机。
 - 使用 ePWM Trip-Zone 实现 PWM 强制关断，并预留软件过流、过压、欠压和短路保护。
 - 支持 SCI-A 串口调试输出和 TLV5620 外部 DAC 波形观察。
 - 提供扰动观察法（P&O）MPPT 算法模块，便于后续接入光伏控制，但当前未接入主控制流程。
 
-## 当前默认配置
+## 当前默认配置（继承自 Boost，待半桥适配）
 
 当前源码在 `APP/function.c` 的 `Control_Init()` 中配置为：
 
@@ -40,21 +49,17 @@
 
 ## 软件架构
 
-工程以 `BoostController` 结构体集中保存状态、PWM 参数、ADC 数据和控制器变量，各中断模块通过 `GetBoostHandle()` 获取同一个控制对象。
+工程以 `HalfBridgeController` 结构体集中保存状态、PWM 参数、ADC 数据和控制器变量，各中断模块通过 `GetHalfBridgeHandle()` 获取同一个控制对象。接口命名已统一为半桥名称；具体控制模型和参数仍需按目标硬件确认。
 
 ```text
 main.c
-  ├─ BoostApp_Init()
-  │    ├─ DSP、PIE 和中断初始化
-  │    ├─ 控制器及参数初始化
-  │    └─ LED、Timer1、ePWM、ADC、SCI、DAC 初始化
-  ├─ BoostScheduler_Start()
-  │    ├─ 保持 PWM 关闭
-  │    ├─ 启动 ePWM 时基和 Timer1
-  │    └─ 开启全局中断
-  └─ BoostApp_BackgroundTask()
-       ├─ SCI 数据格式化与发送
-       └─ DAC 数据发送
+  ├─ DSP、Flash 函数复制、PIE 和中断初始化
+  ├─ 冻结 ePWM 时基，初始化控制器、ADC 通道数据及参数
+  ├─ LED、Timer1、ePWM、ADC、SCI、DAC 初始化
+  ├─ 保持 PWM 关闭，启动 ePWM 时基和 Timer1，开启全局中断
+  └─ for (;;)
+       ├─ DAC 数据发送（按 DAC_DEBUG_ENABLE 启用）
+       └─ SCI 数据格式化与发送（按 SCI_COMM_ENABLE 启用）
 
 ADC 中断（PWM 同步）
   └─ 采样处理 -> 控制环计算 -> PWM 比较值更新
@@ -79,14 +84,14 @@ ePWM1 采用中心对齐 PWM：
 
 ### 2. ADC 数据处理
 
-ADC 工作在双序列器、同步采样模式，当前控制流程实际使用：
+ADC 工作在双序列器、同步采样模式。以下是当前软件使用结果寄存器的关系，不代表对硬件接线的重新定义：
 
-| ADC 结果 | 物理量 | 用途 |
+| ADC 结果 | 通用通道 | 原应用默认用途 |
 | --- | --- | --- |
-| `ADCRESULT0` / `ADCRESULT4` | 电感电流 `IL` | 谷值/峰值电流采样 |
-| `ADCRESULT1` / `ADCRESULT5` | 输出电压 `Vout` | 谷值/峰值电压采样 |
-| `ADCRESULT2` / `ADCRESULT6` | 输入电压 `Vin` | 谷值/峰值输入电压采样 |
-| `ADCRESULT3` / `ADCRESULT7` | 输出电流 `Iout` | 谷值/峰值输出电流采样 |
+| `ADCRESULT0` / `ADCRESULT4` | `CH1` | 电感电流 `IL` |
+| `ADCRESULT1` / `ADCRESULT5` | `CH2` | 输出电压 `Vout` |
+| `ADCRESULT2` / `ADCRESULT6` | `CH3` | 输入电压 `Vin` |
+| `ADCRESULT3` / `ADCRESULT7` | `CH4` | 输出电流 `Iout` |
 
 采样值经过一阶 IIR 滤波和线性标定后转换为物理量。标定关系为：
 
@@ -94,7 +99,9 @@ ADC 工作在双序列器、同步采样模式，当前控制流程实际使用�
 物理量 = Gain × ADC 输入电压 + Offset
 ```
 
-四路采样均配置了独立的线性标定参数，具体增益和偏置与传感器及调理电路相关，移植到其他硬件前必须重新校准。
+`AdcValues` 定义在 `APP/APP_Libraries/adc.h`，保存四路数值、各自的 `CHn_Gain/CHn_Offset` 和独立的峰值、谷值滤波历史。`ADC_Values_Init()` 在启动时初始化数值、标定和历史状态；采样处理函数只接收 `AdcValues *`。峰值 CH4 已统一使用自身标定。
+
+默认标定沿用原平台：CH1、CH4 为 `Gain=-3.6458, Offset=6.1978`，CH2、CH3 为 `Gain=16.311, Offset=-0.7392`；`IIR_ALPHA` 仍为 `0.001f`。通道编号不绑定电压或电流含义，实际单位由标定决定，移植前应重新校准。现有控制算法和保护通过局部物理量变量显式使用上表默认映射。
 
 ### 3. 控制模式
 
@@ -106,7 +113,7 @@ ADC 工作在双序列器、同步采样模式，当前控制流程实际使用�
 | `CTRL_MODE_SINGLE_LOOP` | 电流 PI 或 SMC 单环 | `I_Ref: 0.6 A -> 2.0 A` |
 | `CTRL_MODE_DUAL_LOOP` | 电压外环生成电流参考，电流内环生成占空比 | `V_Ref: 12 V -> 24 V` |
 
-PI 控制器采用增量式计算并带输出限幅。开环、电流单环 PI 和电压电流双环 PI 已在配套实验平台验证可用。SMC 已实现电流内环和电压外环，但尚未完成硬件验证，其模型参数、输出电容和控制增益必须结合实际硬件重新辨识和整定，不应直接用于功率实验。
+PI 控制器采用增量式计算并带输出限幅。开环、电流单环 PI 和电压电流双环 PI 的既有验证仅针对原 Boost 实验平台。SMC 已实现电流内环和电压外环，但尚未完成硬件验证；其中包含 Boost 模型相关的计算，迁移到半桥时需重新审查控制律、输出限幅及参数，不能直接沿用为半桥控制算法。
 
 ### 4. 状态机与保护
 
@@ -129,9 +136,9 @@ Init -> Wait（约 1.5 s）-> Rise（软启动）-> Run
 
 ### 5. 调试接口
 
-- **SCI-A**：GPIO35 为 TX，GPIO36 为 RX，默认 115200 baud。后台任务按 `Vin,Vout,IL,Iout` 顺序输出四列 CSV 数据。
+- **SCI-A**：GPIO35 为 TX，GPIO36 为 RX，默认 115200 baud。后台任务按 `CH3,CH2,CH1,CH4` 顺序输出四列 CSV 数据，保持原数值列顺序。
 - **TLV5620 DAC**：SPIA 使用 GPIO54（数据）和 GPIO56（时钟），GPIO26 控制 LOAD；当前默认关闭 DAC 调试。
-- **MATLAB 上位机**：仓库根目录的 `BoostSerialMonitor.m` 可接收 SCI-A 四通道数据并实时绘制波形，后续计划独立整理为上位机项目。
+- **上位机**：当前工作区不包含配套 MATLAB 串口监视脚本；可按上述 CSV 字段接收串口数据，半桥调试字段后续再确定。
 - **LED**：GPIO64～68 和 GPIO10～11 用作板载状态指示；当前 Timer1 中断翻转 LED1，SCI 数据发送完成后翻转 LED6。
 
 SCI 和 DAC 功能分别由 `APP/APP_Libraries/sci.h` 中的 `SCI_COMM_ENABLE`、`APP/APP_Libraries/dac.h` 中的 `DAC_DEBUG_ENABLE` 控制。
@@ -140,11 +147,10 @@ SCI 和 DAC 功能分别由 `APP/APP_Libraries/sci.h` 中的 `SCI_COMM_ENABLE`�
 
 ```text
 .
-├─ main.c                         程序入口
+├─ main.c                         启动流程、控制器实例、Getter 和后台循环
 ├─ APP/
-│  ├─ boost_app.c                 应用初始化、调度启动和后台任务
-│  ├─ function.c                  控制算法、状态机、采样处理和保护
-│  ├─ adc.c / epwm.c              ADC 与 ePWM 配置及中断
+│  ├─ function.c                  控制算法、状态机和保护
+│  ├─ adc.c / epwm.c              ADC 通道初始化、采样处理及 ADC/ePWM 配置、中断
 │  ├─ timer0.c / timer1.c         CPU 定时器模块
 │  ├─ sci.c / dac.c               串口和外部 DAC 调试
 │  ├─ mppt.c                      P&O MPPT 算法（尚未接入主流程）
@@ -152,7 +158,6 @@ SCI 和 DAC 功能分别由 `APP/APP_Libraries/sci.h` 中的 `SCI_COMM_ENABLE`�
 │  └─ APP_Libraries/              应用层头文件
 ├─ DSP2833x_Librsries/            F28335 支持源码、链接文件和 IQmath 库
 ├─ targetConfigs/                 CCS 目标连接配置
-├─ BoostSerialMonitor.m           MATLAB 串口波形显示脚本
 ├─ .project / .cproject           CCS 工程配置
 └─ Debug/                         CCS 生成的构建产物（Git 已忽略）
 ```
@@ -185,7 +190,7 @@ D:\AAAstudy\DSPF28335_Program\DSP2833x_Libraries\DSP2833x_headers\include
 1. 打开 CCS。
 2. 选择 **File > Import > CCS Projects**。
 3. 选择本仓库根目录。
-4. 导入工程 `dah_boost_template`。
+4. 导入工程 `dah_halfbridge_control_template`。
 5. 检查目标器件为 TMS320F28335，编译器为 TI C2000 22.6.1.LTS。
 
 ### 3. 检查链接配置
@@ -212,7 +217,7 @@ DSP2833x_Librsries/DSP2833x_Headers_nonBIOS.cmd
 gmake -C Debug all
 ```
 
-生成文件通常为 `Debug/dah_boost_template.out`。由于 `Debug/` 中的 makefile 由 CCS 自动生成且包含本机路径，工程迁移后应先在 CCS 中重新生成构建文件。
+按当前工程名重新生成构建文件后，Debug 输出应为 `Debug/dah_halfbridge_control_template.out`。现有 `Debug/` 中可能仍保留 `dah_boost_template` 名称的历史产物；这些产物不代表半桥版本。由于 makefile 由 CCS 自动生成且包含本机路径，工程迁移或移除应用包装层后，应先在 CCS 中重新生成构建文件，避免引用已移除的源文件。
 
 ### 5. 下载与调试
 
@@ -221,13 +226,13 @@ gmake -C Debug all
 3. 检查 ePWM1A/1B 的频率、极性、死区和 Trip-Zone 关断状态。
 4. 给 ADC 输入安全的已知信号，核对原始码值、标定结果和串口数据。
 5. 确认 PWM 默认保持关闭、TZ1 能可靠关断后，再允许状态机进入 `Rise`。
-6. 使用低电压、限流电源逐步复现开环、单电流环 PI 或双环 PI 控制；SMC 应在单独完成参数整定和验证后再接入功率级。
+6. 完成半桥 PWM、采样、启动和保护适配后，再使用低电压、限流电源开展开环验证，随后逐步验证选定的闭环控制；当前 Boost 算法与参数不能直接作为半桥实验配置。
 
 ## 调参入口
 
-常用配置集中在 `APP/function.c`：
+采样标定由 `APP/adc.c` 的 `ADC_Values_Init()` 配置，滤波系数 `IIR_ALPHA` 位于 `APP/APP_Libraries/adc.h`。控制配置仍集中在 `APP/function.c`：
 
-- `Control_Init()`：控制模式、软启动开关、ADC 标定系数和占空比限幅；
+- `Control_Init()`：控制模式、软启动开关和占空比限幅；
 - `PI_Init()`：电压环和电流环 PI 参数；
 - `SMC_Init()`：内外环 SMC 参数、外环分频系数和输出电容；
 - `RISE_*` 宏：软启动初值、目标值和步长；
@@ -237,6 +242,7 @@ gmake -C Debug all
 
 ## 已知限制
 
+- 半桥控制代码尚未适配，当前源码仍包含 Boost 控制模型、软启动目标及参数；已有 ePWM 死区配置不代表半桥功率级已可直接运行。
 - SMC 控制尚未经过硬件验证，当前参数不能直接用于功率实验。
 - 软件 OCP/OVP/UVP 调度当前未启用，不能替代硬件保护。
 - MPPT、Timer0 和外部按键中断模块已提供，但没有接入当前主程序。

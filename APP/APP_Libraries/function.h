@@ -11,13 +11,13 @@
 
 #include "DSP2833x_Device.h"
 #include "DSP2833x_Examples.h"
+#include "adc.h"
 #include "epwm.h"
 #include "led.h"
 #include <string.h>
 
 #define _FLASHOK        1
 
-#define IIR_ALPHA 0.001f           // 平滑系数，越小越平滑，响应越慢，IIR_ALPHA = (2*pi*f_cutoff)/f_sampling
 
 /*****************************故障类型*****************/
 #define     Error_NOERR         0x0000//无故障
@@ -97,22 +97,6 @@ typedef struct
     float   Ts;
 } PwmValues;
 
-/*****************************采样变量结构体*****************/
-typedef struct
-{
-    float   IL;             // 电感电流
-    float   Iout;           // 输出电流平均值
-    float   Vout;           // 输出电压
-    float   Vin;            // 输入电压平均值
-    float   IL_Gain;        // IL 标定增益
-    float   IL_Offset;      // IL 标定偏置
-    float   Vout_Gain;      // Vout 标定增益
-    float   Vout_Offset;    // Vout 标定偏置
-    float   Vin_Gain;       // Vin 标定增益 (预留)
-    float   Vin_Offset;     // Vin 标定偏置 (预留)
-    float   Iout_Gain;      // Iout 标定增益 (预留)
-    float   Iout_Offset;    // Iout 标定偏置 (预留)
-} AdcValues;
 
 /*****************************PI控制器模块*****************/
 typedef struct
@@ -151,7 +135,7 @@ typedef struct
     Uint16  VoltageLoopCounter;  // 电压SMC分频计数器
     Uint16  VoltageLoopDivider;  // 电压SMC分频系数
     float   VoltageLoopTs;       // 电压SMC实际执行周期 (s)
-    float   Cout;                // Boost输出电容 (F，需按硬件标定)
+    float   Cout;                // Output capacitance (F, calibrate for the hardware)
     float   u;                    // 最终控制量输出 (写入 PWM 比较器)
     float   V_Ref;               // 电压参考值
     float   I_Ref;               // 电流参考值 (电压外环输出 → 电流内环输入)
@@ -160,14 +144,16 @@ typedef struct
     float   MAX_DeadTime, MIN_DeadTime;
 } ControlValues;
 
-// 主句柄 (Handle): 封装了Boost变换器的所有状态和参数
+// 主句柄 (Handle): 封装了半桥控制模板的所有状态和参数
 typedef struct
 {
     Flags           flag;
     PwmValues       pwm;
     AdcValues       adc;
     ControlValues   ctr;
-} BoostController;
+} HalfBridgeController;
+
+HalfBridgeController *GetHalfBridgeHandle(void);
 
 
 // --- 公共函数声明 ---
@@ -175,32 +161,29 @@ typedef struct
 
 // 初始化/设置
 
-void Control_Init(BoostController *p);
-void PWM_Values_Init(BoostController *p);
-float Get_TBPRD(BoostController *p); // Getter函数，用于安全获取内部数据
-void boost_converter_Init(BoostController *p);
+void Control_Init(HalfBridgeController *p);
+void PWM_Values_Init(HalfBridgeController *p);
+float Get_TBPRD(HalfBridgeController *p); // Getter函数，用于安全获取内部数据
+void halfbridge_converter_Init(HalfBridgeController *p);
 
 // PI 控制器通用函数
-void PI_Init(BoostController *p);
+void PI_Init(HalfBridgeController *p);
 void PI_Reset(PIController *pi);
 float PI_ComputeIncremental_AntiWindup(PIController *pi, float ref, float fbk);
 
 // SMC 控制器函数
-void SMC_Init(BoostController *p);
+void SMC_Init(HalfBridgeController *p);
 void SMC_Reset(SMController *smc);
 float SMC_Compute(SMController *smc, float IL_ref, float IL, float Vin, float Vout);
 
 // 中断中调用的高速函数
-void Adc_Sample_Process(BoostController *p); // 这是个通用名称，用于 timer0
-void Process_Valley_Samples(BoostController *p);
-void Process_Peak_Samples(BoostController *p);
-void Control_Loop_Compute(BoostController *p);
-void PWM_Update(BoostController *p);
+void Control_Loop_Compute(HalfBridgeController *p);
+void PWM_Update(HalfBridgeController *p);
 
 // 定时器中调用的慢速函数
-void State_M(BoostController *p);
-void SlowP(BoostController *p);
-void ShortOff(BoostController *p);
+void State_M(HalfBridgeController *p);
+void SlowP(HalfBridgeController *p);
+void ShortOff(HalfBridgeController *p);
 
 // PWM硬件控制函数
 void PWM_Disable(void);

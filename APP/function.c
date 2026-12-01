@@ -6,10 +6,10 @@
  * | 修订          |   为模块化、基于句柄的架构进行了重构 (修正版)
  * |
  * | @简介
- * | 该文件实现了Boost变换器的核心控制逻辑。
- * | 它包含初始化程序、ADC采样处理、级联双闭环PI控制器、PWM占空比更新、用于系统操作的
+ * | 该文件实现了半桥控制模板的核心控制框架。
+ * | 它包含初始化程序、级联双闭环PI控制器、PWM占空比更新、用于系统操作的
  * | 综合状态机，以及基于软件的保护机制。整个模块被设计为自包含的，并围绕一个中央数据
- * | 结构（句柄）`BoostController` 进行操作，以促进代码的可重用性和封装性。
+ * | 结构（句柄）`HalfBridgeController` 进行操作，以促进代码的可重用性和封装性。
  * =================================================================================================
  */
 
@@ -34,19 +34,19 @@
  * 这些函数被声明为 'static'，意味着它们仅在当前源文件(function.c)内部可见和可调用。
  * 这是封装的关键原则，它向其他模块隐藏了实现细节，并防止了意外的外部调用。
  */
-static void StateMInit(BoostController *p);
-static void StateMWait(BoostController *p);
-static void StateMRise(BoostController *p);
-static void StateMControlConfigError(BoostController *p);
+static void StateMInit(HalfBridgeController *p);
+static void StateMWait(HalfBridgeController *p);
+static void StateMRise(HalfBridgeController *p);
+static void StateMControlConfigError(HalfBridgeController *p);
 static Uint16 StateMRiseRampToTarget(float *value, float target, float step);
-static Uint16 StateMRiseEnter(BoostController *p);
-static Uint16 StateMRiseUpdate(BoostController *p, Uint16 rampEnabled);
-static void StateMRun(BoostController *p);
-static void StateMErr(BoostController *p);
-static void SwOCP(BoostController *p);
-static void SwOVP(BoostController *p);
-static void SwUVP(BoostController *p);
-static void ValInit(BoostController *p);
+static Uint16 StateMRiseEnter(HalfBridgeController *p);
+static Uint16 StateMRiseUpdate(HalfBridgeController *p, Uint16 rampEnabled);
+static void StateMRun(HalfBridgeController *p);
+static void StateMErr(HalfBridgeController *p);
+static void SwOCP(HalfBridgeController *p);
+static void SwOVP(HalfBridgeController *p);
+static void SwUVP(HalfBridgeController *p);
+static void ValInit(HalfBridgeController *p);
 static inline float SMC_sat(float x);
 static inline float SMC_Clamp(float value, float minValue, float maxValue);
 static float VoltageSMC_Compute(SMController *smc,
@@ -64,7 +64,7 @@ static float VoltageSMC_Compute(SMController *smc,
  * =================================================================================================
  * @简介
  * 这些函数在 function.h 中声明，并作为本模块的公共应用程序编程接口 (API)。
- * 外部文件 (如 main.c, timer.c, adc.c) 通过这些函数与Boost变换器的逻辑进行交互。
+ * 外部文件 (如 main.c, timer.c, adc.c) 通过这些函数与半桥控制模板的逻辑进行交互。
  */
 
 //=================================================================================================
@@ -147,9 +147,9 @@ float PI_ComputeIncremental_AntiWindup(PIController *pi, float ref, float fbk)
  * @details   该函数配置外部电压环和内部电流环的比例(Kp)和积分(Ki)增益。它预先计算
  *            `Ki_Ts` 项 (Ki * 采样时间)，通过在控制中断服务程序中用一个预计算值替换
  *            乘法运算，来优化实时性能。它还为控制器设置了默认的参考值和操作限幅（最大/最小占空比）。
- * @param[inout] p  指向主Boost控制器结构体的指针。其 `ctr` 成员将被此函数填充。
+ * @param[inout] p  指向主半桥控制器结构体的指针。其 `ctr` 成员将被此函数填充。
  */
-void PI_Init(BoostController *p)
+void PI_Init(HalfBridgeController *p)
 {
     // 电流内环参数
     p->ctr.I_Loop.Ki       = 1143478.4318f / p->pwm.TBPRD;
@@ -182,9 +182,9 @@ void PI_Init(BoostController *p)
  * @details   先设置控制模式、参考值与限幅，再初始化PWM参数、PI和SMC。
  *            该顺序保证PI使用有效的TBPRD/Ts，SMC使用有效的占空比限幅。
  *            所有控制相关的配置集中在此函数中，main.c 只需调用此函数。
- * @param[inout] p  指向主Boost控制器结构体的指针。
+ * @param[inout] p  指向主半桥控制器结构体的指针。
  */
-void Control_Init(BoostController *p)
+void Control_Init(HalfBridgeController *p)
 {
     // 电流内环模式: INNER_LOOP_PI 或 INNER_LOOP_SMC
     p->flag.InnerLoopMode = INNER_LOOP_PI;
@@ -194,16 +194,6 @@ void Control_Init(BoostController *p)
     p->flag.CtrlMode      = CTRL_MODE_DUAL_LOOP;
     // 软启动开关: SOFTSTART_ENABLE 或 SOFTSTART_DISABLE
     p->flag.SoftStartEn   = SOFTSTART_ENABLE;
-
-    // ADC 标定系数: 物理量 = Gain * ADC电压 + Offset
-    p->adc.IL_Gain     = -3.6458f;
-    p->adc.IL_Offset   =  6.1978f;
-    p->adc.Vout_Gain   =  16.311f;
-    p->adc.Vout_Offset = -0.7392f;
-    p->adc.Vin_Gain    =  16.311f;
-    p->adc.Vin_Offset  = -0.7392f;
-    p->adc.Iout_Gain   = -3.6458f;
-    p->adc.Iout_Offset =  6.1978f;
 
     // 初始控制值和限幅
     p->ctr.V_Ref    = 0.0f;
@@ -252,9 +242,9 @@ static inline float SMC_Clamp(float value, float minValue, float maxValue)
  *            必须根据实际Cout、负载和允许电流重新标定。
  *            K值越大响应越快但抖振越严重；
  *            Phi值越大抖振越小但稳态误差越大。
- * @param[inout] p  指向主Boost控制器结构体的指针。
+ * @param[inout] p  指向主半桥控制器结构体的指针。
  */
-void SMC_Init(BoostController *p)
+void SMC_Init(HalfBridgeController *p)
 {
     // 电流内环SMC：输出Duty，保持现有参数
     p->ctr.I_SMC_Loop.K       = 0.05f;           // 切换增益: ±5%占空比调节能力
@@ -317,7 +307,7 @@ void SMC_Reset(SMController *smc)
 /**
  * @brief     执行SMC电流内环的一个计算步骤。
  * @details   滑模面 S = IL_ref - IL (电流误差)。
- *            等效控制 D_eq = 1 - Vin/Vout (Boost变换器稳态占空比)。
+ *            等效控制 D_eq = 1 - Vin/Vout (inherited Boost model; review before half-bridge use)。
  *            总控制律 D = D_eq + K * sat(S/Phi)，输出钳位到 [OutMin, OutMax]。
  *
  *            sat(x) = x (|x|<=1), sign(x) (|x|>1)。
@@ -339,7 +329,7 @@ float SMC_Compute(SMController *smc, float IL_ref, float IL, float Vin, float Vo
     // 步骤1: 计算滑模面 (电流误差)
     smc->S = IL_ref - IL;
 
-    // 步骤2: 计算等效控制 D_eq = 1 - Vin/Vout (Boost变换器稳态关系)
+    // 步骤2: 计算等效控制 D_eq = 1 - Vin/Vout (inherited Boost model; review before half-bridge use)
     // Vin/Vout无效时令D_eq=0，避免除零或错误的等效占空比
     if ((Vout > 0.5f) && (Vin > 0.0f) && (Vin < Vout))
     {
@@ -367,8 +357,8 @@ float SMC_Compute(SMController *smc, float IL_ref, float IL, float Vin, float Vo
 //=================================================================================================
 /**
  * @brief     计算Boost电压外环SMC，输出电感电流参考I_Ref。
- * @details   使用上一控制周期Duty和p->adc.Iout。当前Iout尚未接入实际采样，
- *            因此该控制器默认不启用，参数仅用于低功率初步验证。
+ * @details   Uses the previous Duty and application Iout (mapped from CH4).
+ *            Disabled by default; parameters are for initial low-power validation.
  */
 #pragma CODE_SECTION(VoltageSMC_Compute, ".TI.ramfunc")
 static float VoltageSMC_Compute(SMController *smc,
@@ -430,9 +420,9 @@ static float VoltageSMC_Compute(SMController *smc,
  * @brief     初始化PWM相关的参数，并配置硬件死区。
  * @details   根据CPU频率和期望的PWM频率，计算ePWM时基周期寄存器(TBPRD)的值。
  *            此函数还直接配置ePWM1模块的硬件死区寄存器。
- * @param[inout] p  指向主Boost控制器结构体的指针。其 `pwm` 成员将被此函数填充。
+ * @param[inout] p  指向主半桥控制器结构体的指针。其 `pwm` 成员将被此函数填充。
  */
-void PWM_Values_Init(BoostController *p)
+void PWM_Values_Init(HalfBridgeController *p)
 {
     p->pwm.CPU_Freq = 150000000.0f;
     p->pwm.PWM_Freq = 20000.0f;
@@ -456,118 +446,12 @@ void PWM_Values_Init(BoostController *p)
  * @brief     访问器(“Getter”)函数，用于安全地获取计算出的TBPRD值。
  * @details   该函数为模块的内部参数提供受控的、只读的访问，这是封装的良好实践。
  *            它允许其他模块（如ePWM初始化模块）获取必要的配置值，而无需直接访问内部数据结构。
- * @param[in] p  指向主Boost控制器结构体的指针。
+ * @param[in] p  指向主半桥控制器结构体的指针。
  * @return    (float) 计算出的ePWM1时基周期寄存器(TBPRD)的值。
  */
-float Get_TBPRD(BoostController *p)
+float Get_TBPRD(HalfBridgeController *p)
 {
     return p->pwm.TBPRD;
-}
-
-//=================================================================================================
-// Process_Valley_Samples
-//=================================================================================================
-/**
- * @brief     处理在PWM周期波谷(TBCTR=0)时刻采样的ADC结果。
- * @details   该函数应在ADC SEQ1中断中调用。它读取原始的12位ADC转换结果，应用一阶IIR
- *            低通滤波器以减少噪声，将滤波后的值转换为物理单位（伏特、安培），并更新
- *            控制器句柄中相应的变量。
- * @param[inout] p  指向主Boost控制器结构体的指针。其 `adc` 成员将被更新。
- * @note      `static` 静态滤波器状态变量确保了每次调用之间的滤波连续性。
- */
-#pragma CODE_SECTION(Process_Valley_Samples, ".TI.ramfunc")
-void Process_Valley_Samples(BoostController *p)
-{
-    // 定义静态IIR滤波器状态变量
-    static float TempIL_ = 0.0f;
-    static float TempVo_  = 0.0f;
-    static float TempVi_  = 0.0f;
-    static float TempIo_  = 0.0f;
-    const float ADC_Transform = 3.0f/4095.0f;
-    // IL   -> ADCINA0
-    // Vo   -> ADCINB0
-    // Vin  -> ADCINA1
-    // Iout -> ADCINB1
-
-    // 读取所有ADC结果
-    float Raw_Result_0 = (float)(AdcRegs.ADCRESULT0 >> 4);
-    float Raw_Result_1 = (float)(AdcRegs.ADCRESULT1 >> 4);
-    float Raw_Result_2 = (float)(AdcRegs.ADCRESULT2 >> 4);
-    float Raw_Result_3 = (float)(AdcRegs.ADCRESULT3 >> 4);
-
-    // 滤波和单位转换后存入全局变量
-    TempIL_ = (Raw_Result_0 * ADC_Transform) * IIR_ALPHA + (1.0f - IIR_ALPHA) * TempIL_;
-    p->adc.IL = p->adc.IL_Gain * TempIL_ + p->adc.IL_Offset;
-
-    TempVo_ = (Raw_Result_1 * ADC_Transform) * IIR_ALPHA + (1.0f - IIR_ALPHA) * TempVo_;
-    p->adc.Vout = p->adc.Vout_Gain * TempVo_ + p->adc.Vout_Offset;
-
-    TempVi_ = (Raw_Result_2 * ADC_Transform) * IIR_ALPHA + (1.0f - IIR_ALPHA) * TempVi_;
-    p->adc.Vin = p->adc.Vin_Gain * TempVi_ + p->adc.Vin_Offset;
-
-    TempIo_ = (Raw_Result_3 * ADC_Transform) * IIR_ALPHA + (1.0f - IIR_ALPHA) * TempIo_;
-    p->adc.Iout = p->adc.Iout_Gain * TempIo_ + p->adc.Iout_Offset;
-
-}
-
-//=================================================================================================
-// Process_Peak_Samples
-//=================================================================================================
-/**
- * @brief     处理在PWM周期波峰(TBCTR=PRD)时刻采样的ADC结果。
- * @details   该函数应在ADC SEQ2中断中调用。与 Process_Valley_Samples 处理逻辑相同。
- * @param[inout] p  指向主Boost控制器结构体的指针。其 `adc` 成员将被更新。
- */
-#pragma CODE_SECTION(Process_Peak_Samples, ".TI.ramfunc")
-void Process_Peak_Samples(BoostController *p)
-{
-    // 定义静态IIR滤波器状态变量
-    static float TempIL_ = 0.0f;
-    static float TempVo_  = 0.0f;
-    static float TempVi_  = 0.0f;
-    static float TempIo_  = 0.0f;
-    const float ADC_Transform = 3.0f/4095.0f;
-    // IL   -> ADCINA0
-    // Vo   -> ADCINB0
-    // Vin  -> ADCINA1
-    // Iout -> ADCINB1
-
-    // 读取所有ADC结果
-    float Raw_Result_4 = (float)(AdcRegs.ADCRESULT4 >> 4);
-    float Raw_Result_5 = (float)(AdcRegs.ADCRESULT5 >> 4);
-    float Raw_Result_6 = (float)(AdcRegs.ADCRESULT6 >> 4);
-    float Raw_Result_7 = (float)(AdcRegs.ADCRESULT7 >> 4);
-
-    // 滤波和单位转换后存入全局变量
-    TempIL_ = (Raw_Result_4 * ADC_Transform) * IIR_ALPHA + (1.0f - IIR_ALPHA) * TempIL_;
-    p->adc.IL = p->adc.IL_Gain * TempIL_ + p->adc.IL_Offset;
-
-    TempVo_ = (Raw_Result_5 * ADC_Transform) * IIR_ALPHA + (1.0f - IIR_ALPHA) * TempVo_;
-    p->adc.Vout = p->adc.Vout_Gain * TempVo_ + p->adc.Vout_Offset;
-
-    TempVi_ = (Raw_Result_6 * ADC_Transform) * IIR_ALPHA + (1.0f - IIR_ALPHA) * TempVi_;
-    p->adc.Vin = p->adc.Vin_Gain * TempVi_ + p->adc.Vin_Offset;
-
-    TempIo_ = (Raw_Result_7 * ADC_Transform) * IIR_ALPHA + (1.0f - IIR_ALPHA) * TempIo_;
-    p->adc.Iout = p->adc.Vout_Gain * TempIo_ + p->adc.Vout_Offset;
-
-}
-
-//=================================================================================================
-// Adc_Sample_Process
-//=================================================================================================
-/**
- * @brief     ADC采样处理的通用包装函数。
- * @details   为其他模块（如定时器中断）提供一个统一的调用接口，使其无需关心
- *            具体是哪个采样实例（峰值或谷值）是主控制循环使用的。
- * @param[inout] p  指向主Boost控制器结构体的指针。
- */
-#pragma CODE_SECTION(Adc_Sample_Process, ".TI.ramfunc")
-void Adc_Sample_Process(BoostController *p)
-{
-    // 此函数可以作为一个包装器或别名。
-    // 假设波谷采样是快速控制环路的主采样点。
-    Process_Valley_Samples(p);
 }
 
 //=================================================================================================
@@ -580,11 +464,17 @@ void Adc_Sample_Process(BoostController *p)
  *            - 单环: 电流内环 PI 或 SMC (I_Ref 由 StateMRise 设定)
  *            - 双环: 电压外环 PI/SMC → I_Ref → 电流内环 PI/SMC
  *            在 ADC ISR 中采样后调用，与 PWM_Update 配合使用。
- * @param[inout] p  指向主Boost控制器结构体的指针。
+ * @param[inout] p  指向主半桥控制器结构体的指针。
  */
 #pragma CODE_SECTION(Control_Loop_Compute, ".TI.ramfunc")
-void Control_Loop_Compute(BoostController *p)
+void Control_Loop_Compute(HalfBridgeController *p)
 {
+    // Default application mapping; ADC channels remain topology-neutral.
+    const float IL = p->adc.CH1;
+    const float Vout = p->adc.CH2;
+    const float Vin = p->adc.CH3;
+    const float Iout = p->adc.CH4;
+
     switch (p->flag.CtrlMode)
     {
         case CTRL_MODE_OPEN_LOOP:
@@ -594,9 +484,9 @@ void Control_Loop_Compute(BoostController *p)
         case CTRL_MODE_SINGLE_LOOP:
             p->ctr.VoltageLoopCounter = 0U;
             if (p->flag.InnerLoopMode == INNER_LOOP_PI)
-                p->ctr.u = PI_ComputeIncremental_AntiWindup(&p->ctr.I_Loop, p->ctr.I_Ref, p->adc.IL);
+                p->ctr.u = PI_ComputeIncremental_AntiWindup(&p->ctr.I_Loop, p->ctr.I_Ref, IL);
             else
-                p->ctr.u = SMC_Compute(&p->ctr.I_SMC_Loop, p->ctr.I_Ref, p->adc.IL, p->adc.Vin, p->adc.Vout);
+                p->ctr.u = SMC_Compute(&p->ctr.I_SMC_Loop, p->ctr.I_Ref, IL, Vin, Vout);
             break;
 
         case CTRL_MODE_DUAL_LOOP:
@@ -604,7 +494,7 @@ void Control_Loop_Compute(BoostController *p)
             if (p->flag.OuterLoopMode == OUTER_LOOP_PI)
             {
                 p->ctr.VoltageLoopCounter = 0U;
-                p->ctr.I_Ref = PI_ComputeIncremental_AntiWindup(&p->ctr.V_Loop, p->ctr.V_Ref, p->adc.Vout);
+                p->ctr.I_Ref = PI_ComputeIncremental_AntiWindup(&p->ctr.V_Loop, p->ctr.V_Ref, Vout);
             }
             else
             {
@@ -620,8 +510,8 @@ void Control_Loop_Compute(BoostController *p)
                     p->ctr.VoltageLoopTs = p->pwm.Ts * 0.5f * (float)p->ctr.VoltageLoopDivider;
                     p->ctr.I_Ref = VoltageSMC_Compute(&p->ctr.V_SMC_Loop,
                                                       p->ctr.V_Ref,
-                                                      p->adc.Vout,
-                                                      p->adc.Iout,
+                                                      Vout,
+                                                      Iout,
                                                       p->pwm.Duty,
                                                       p->ctr.Cout,
                                                       p->ctr.VoltageLoopTs);
@@ -629,9 +519,9 @@ void Control_Loop_Compute(BoostController *p)
             }
 
             if (p->flag.InnerLoopMode == INNER_LOOP_PI)
-                p->ctr.u = PI_ComputeIncremental_AntiWindup(&p->ctr.I_Loop, p->ctr.I_Ref, p->adc.IL);
+                p->ctr.u = PI_ComputeIncremental_AntiWindup(&p->ctr.I_Loop, p->ctr.I_Ref, IL);
             else
-                p->ctr.u = SMC_Compute(&p->ctr.I_SMC_Loop, p->ctr.I_Ref, p->adc.IL, p->adc.Vin, p->adc.Vout);
+                p->ctr.u = SMC_Compute(&p->ctr.I_SMC_Loop, p->ctr.I_Ref, IL, Vin, Vout);
             break;
     }
 }
@@ -643,15 +533,15 @@ void Control_Loop_Compute(BoostController *p)
  * @brief     根据PI控制器的输出Vc更新PWM的比较值（即占空比）。
  * @details   这是控制环路的最终执行步骤，它将控制变量`u`转换为硬件特定的比较值，
  *            以设定PWM的占空比。
- * @param[inout] p  指向主Boost控制器结构体的指针。
+ * @param[inout] p  指向主半桥控制器结构体的指针。
  */
 #pragma CODE_SECTION(PWM_Update, ".TI.ramfunc")
-void PWM_Update(BoostController *p)
+void PWM_Update(HalfBridgeController *p)
 {
     Uint16 CompareValue = 0;
     p->pwm.Duty = p->ctr.u;
 
-    // 为Boost变换器的高边有效配置计算比较值
+    // Compute the compare value for the current PWM action configuration.
     CompareValue = (Uint16)(p->pwm.TBPRD * p->pwm.Duty);
 
 
@@ -689,14 +579,18 @@ void PWM_Enable(void) { EALLOW; EPwm1Regs.TZCLR.bit.OST = 1; EDIS; }
  * @brief     检测并处理输出短路情况。
  * @details   这是一个软件保护程序。如果输出电流超过一个高阈值，同时输出电压低于一个
  *            低阈值，则判定为短路故障，禁用PWM，并将状态机转换到错误状态。
- * @param[inout] p  指向主Boost控制器结构体的指针。
+ * @param[inout] p  指向主半桥控制器结构体的指针。
  */
 #pragma CODE_SECTION(ShortOff, ".TI.ramfunc")
-void ShortOff(BoostController *p)
+void ShortOff(HalfBridgeController *p)
 {
+    // Default application mapping; ADC channels remain topology-neutral.
+    const float Iout = p->adc.CH4;
+    const float Vout = p->adc.CH2;
+
     #define I_OUT_SHORT_MAX 15.0f
     #define V_OUT_SHORT_MIN 7.5f
-    if((p->adc.Iout > I_OUT_SHORT_MAX) && (p->adc.Vout < V_OUT_SHORT_MIN)) {
+    if((Iout > I_OUT_SHORT_MAX) && (Vout < V_OUT_SHORT_MIN)) {
         PWM_Disable();
         p->flag.Error = Error_OUT_SHORT;
         p->flag.StateM  = Err;
@@ -711,10 +605,10 @@ void ShortOff(BoostController *p)
  * @details   该函数充当一个分发器。根据 `p->flag.StateM` 的当前值，
  *            它会调用当前状态（Init, Wait, Rise, Run, Err）对应的处理函数。
  *            它应该从一个慢速定时器中断（例如Timer1）中被周期性地调用。
- * @param[inout] p  指向主Boost控制器结构体的指针。
+ * @param[inout] p  指向主半桥控制器结构体的指针。
  */
 #pragma CODE_SECTION(State_M, ".TI.ramfunc")
-void State_M(BoostController *p)
+void State_M(HalfBridgeController *p)
 {
     if (p->flag.StateM != Rise)
     {
@@ -741,10 +635,10 @@ void State_M(BoostController *p)
  * @brief     慢速软件保护任务的调度器。
  * @details   此函数调用所有基于时间的软件保护检测函数（过流、过压、欠压）。
  *            它被设计为以比主控制环路低的频率运行，通常与状态机一起在慢速定时器中断中调用。
- * @param[inout] p  指向主Boost控制器结构体的指针。
+ * @param[inout] p  指向主半桥控制器结构体的指针。
  */
 #pragma CODE_SECTION(SlowP, ".TI.ramfunc")
-void SlowP(BoostController *p)
+void SlowP(HalfBridgeController *p)
 {
     SwOCP(p);
     SwOVP(p);
@@ -765,10 +659,10 @@ void SlowP(BoostController *p)
 //=================================================================================================
 /**
  * @brief     初始化/复位系统值，主要是清除故障标志。
- * @param[inout] p  指向主Boost控制器结构体的指针。
+ * @param[inout] p  指向主半桥控制器结构体的指针。
  */
 #pragma CODE_SECTION(ValInit, ".TI.ramfunc")
-static void ValInit(BoostController *p)
+static void ValInit(HalfBridgeController *p)
 {
     p->flag.Error = Error_NOERR;
 }
@@ -780,10 +674,10 @@ static void ValInit(BoostController *p)
  * @brief     `Init` (初始化) 状态的处理函数。
  * @details   这是上电后的初始状态。它会复位故障标志，设置一个初始的LED模式以指示
  *            系统处于初始化阶段，然后立即转换到 `Wait` (等待) 状态。
- * @param[inout] p  指向主Boost控制器结构体的指针。
+ * @param[inout] p  指向主半桥控制器结构体的指针。
  */
 #pragma CODE_SECTION(StateMInit, ".TI.ramfunc")
-static void StateMInit(BoostController *p)
+static void StateMInit(HalfBridgeController *p)
 {
     ValInit(p);
     LED1_ON;
@@ -798,10 +692,10 @@ static void StateMInit(BoostController *p)
  * @brief     `Wait` (等待) 状态的处理函数。
  * @details   初始化后，系统会在此状态下停留一段预设的时间（约1.5秒）。这允许电源轨和
  *            外部组件稳定下来。如果在此期间没有发生故障，它将转换到 `Rise` (软启动) 状态。
- * @param[inout] p  指向主Boost控制器结构体的指针。
+ * @param[inout] p  指向主半桥控制器结构体的指针。
  */
 #pragma CODE_SECTION(StateMWait, ".TI.ramfunc")
-static void StateMWait(BoostController *p)
+static void StateMWait(HalfBridgeController *p)
 {
     static unsigned int CntS = 0;
 //    LED1_OFF; LED2_ON; LED3_OFF; LED4_OFF; LED5_OFF;
@@ -821,7 +715,7 @@ static void StateMWait(BoostController *p)
  * @details   立即关闭PWM、记录配置错误，并将主状态机切换到Err状态。
  */
 #pragma CODE_SECTION(StateMControlConfigError, ".TI.ramfunc")
-static void StateMControlConfigError(BoostController *p)
+static void StateMControlConfigError(HalfBridgeController *p)
 {
     // 先关闭PWM，再记录错误并进入故障状态
     PWM_Disable();
@@ -871,7 +765,7 @@ static Uint16 StateMRiseRampToTarget(float *value, float target, float step)
  * @return    1U表示初始化成功，0U表示控制模式配置错误。
  */
 #pragma CODE_SECTION(StateMRiseEnter, ".TI.ramfunc")
-static Uint16 StateMRiseEnter(BoostController *p)
+static Uint16 StateMRiseEnter(HalfBridgeController *p)
 {
     // 清除各控制器的历史状态，保证每次软启动条件一致
     PI_Reset(&p->ctr.V_Loop);
@@ -915,7 +809,7 @@ static Uint16 StateMRiseEnter(BoostController *p)
  * @return    1U表示已到达目标值，0U表示尚未完成或发生配置错误。
  */
 #pragma CODE_SECTION(StateMRiseUpdate, ".TI.ramfunc")
-static Uint16 StateMRiseUpdate(BoostController *p, Uint16 rampEnabled)
+static Uint16 StateMRiseUpdate(HalfBridgeController *p, Uint16 rampEnabled)
 {
     float *value;
     float target;
@@ -965,10 +859,10 @@ static Uint16 StateMRiseUpdate(BoostController *p, Uint16 rampEnabled)
  * @brief     `Rise`（软启动）状态处理函数。
  * @details   首次进入时初始化控制器和PWM；之后根据软启动配置更新当前模式的参考值。
  *            到达目标值后清除入口标志，并将主状态机切换到Run状态。
- * @param[inout] p  指向Boost控制器结构体的指针。
+ * @param[inout] p  指向半桥控制器结构体的指针。
  */
 #pragma CODE_SECTION(StateMRise, ".TI.ramfunc")
-static void StateMRise(BoostController *p)
+static void StateMRise(HalfBridgeController *p)
 {
     Uint16 rampDone;
 
@@ -1016,10 +910,10 @@ static void StateMRise(BoostController *p)
  * @details   这是变换器的正常工作状态。高速控制环路（在ADC中断中）正在主动调节输出。
  *            此函数本身可以用于处理那些只应在正常运行时发生的低频任务，例如状态通信
  *            或根据外部命令调整操作。
- * @param[inout] p  指向主Boost控制器结构体的指针。
+ * @param[inout] p  指向主半桥控制器结构体的指针。
  */
 #pragma CODE_SECTION(StateMRun, ".TI.ramfunc")
-static void StateMRun(BoostController *p)
+static void StateMRun(HalfBridgeController *p)
 {
 //    LED1_OFF; LED2_OFF; LED3_OFF; LED4_ON; LED5_OFF; // 指示正常运行状态
     // 在运行状态下，PI控制器应在定时器中断中持续运行。
@@ -1033,10 +927,10 @@ static void StateMRun(BoostController *p)
  * @brief     `Err` (错误) 状态的处理函数。
  * @details   当任何保护机制检测到故障时，系统进入此状态。首要动作是立即禁用PWM以保护
  *            硬件。系统将保持在此状态（锁定故障），直到复位或执行特定的恢复操作。
- * @param[inout] p  指向主Boost控制器结构体的指针。
+ * @param[inout] p  指向主半桥控制器结构体的指针。
  */
 #pragma CODE_SECTION(StateMErr, ".TI.ramfunc")
-static void StateMErr(BoostController *p)
+static void StateMErr(HalfBridgeController *p)
 {
 //    LED1_OFF; LED2_OFF; LED3_OFF; LED4_OFF; LED5_ON; // 指示错误状态
     PWM_Disable();
@@ -1051,14 +945,17 @@ static void StateMErr(BoostController *p)
  * @brief     实现带延时的软件过流保护。
  * @details   检查电感电流(`IL`)是否超过定义阈值。为了防止由短暂瞬变引起的误触发，
  *            故障条件必须持续一定数量的调用次数（即一个时间延迟）后，才会触发故障。
- * @param[inout] p  指向主Boost控制器结构体的指针。
+ * @param[inout] p  指向主半桥控制器结构体的指针。
  */
 #pragma CODE_SECTION(SwOCP, ".TI.ramfunc")
-static void SwOCP(BoostController *p)
+static void SwOCP(HalfBridgeController *p)
 {
+    // Default application mapping; ADC channels remain topology-neutral.
+    const float IL = p->adc.CH1;
+
     #define MAX_OCP_VAL 15.0f
     static unsigned int OCPCnt = 0; // 用于故障持续性计数的计数器
-    if((p->adc.IL > MAX_OCP_VAL) && (p->flag.StateM == Run)) {
+    if((IL > MAX_OCP_VAL) && (p->flag.StateM == Run)) {
         OCPCnt++;
         if(OCPCnt > 100) { // 如果条件持续超过100次调用
             OCPCnt = 0;
@@ -1078,14 +975,17 @@ static void SwOCP(BoostController *p)
  * @brief     实现带延时的软件过压保护。
  * @details   检查输出电压(`Vout`)是否超过定义阈值。使用时间延迟以避免在瞬态事件期间
  *            发生错误触发。
- * @param[inout] p  指向主Boost控制器结构体的指针。
+ * @param[inout] p  指向主半桥控制器结构体的指针。
  */
 #pragma CODE_SECTION(SwOVP, ".TI.ramfunc")
-static void SwOVP(BoostController *p)
+static void SwOVP(HalfBridgeController *p)
 {
+    // Default application mapping; ADC channels remain topology-neutral.
+    const float Vout = p->adc.CH2;
+
     #define MAX_OVP_VAL 150.0f
     static unsigned int OVPCnt = 0;
-    if (p->adc.Vout > MAX_OVP_VAL) {
+    if (Vout > MAX_OVP_VAL) {
         OVPCnt++;
         if(OVPCnt > 20)
         { // OVP可能更危险，所以延迟较短
@@ -1106,14 +1006,17 @@ static void SwOVP(BoostController *p)
  * @brief     实现带延时的软件欠压保护。
  * @details   检查在`Run`状态下，输出电压(`Vout`)是否低于定义阈值。这可能表示负载丢失
  *            或其他系统问题。时间延迟可以防止在大的负载阶跃期间发生误触发。
- * @param[inout] p  指向主Boost控制器结构体的指针。
+ * @param[inout] p  指向主半桥控制器结构体的指针。
  */
 #pragma CODE_SECTION(SwUVP, ".TI.ramfunc")
-static void SwUVP(BoostController *p)
+static void SwUVP(HalfBridgeController *p)
 {
+    // Default application mapping; ADC channels remain topology-neutral.
+    const float Vout = p->adc.CH2;
+
     #define MIN_UVP_VAL 25.0f
     static unsigned int UVPCnt = 0;
-    if ((p->adc.Vout < MIN_UVP_VAL) && (p->flag.StateM == Run)) {
+    if ((Vout < MIN_UVP_VAL) && (p->flag.StateM == Run)) {
         UVPCnt++;
         if(UVPCnt > 100) {
             UVPCnt = 0;
@@ -1126,7 +1029,7 @@ static void SwUVP(BoostController *p)
     }
 }
 
-void boost_converter_Init(BoostController *p)
+void halfbridge_converter_Init(HalfBridgeController *p)
 {
-    memset(p, 0, sizeof(BoostController));
+    memset(p, 0, sizeof(HalfBridgeController));
 }
