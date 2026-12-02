@@ -1,56 +1,25 @@
-/*
- * adc.h
- *
- *  Created on: 2025年8月5日
- *      Author: da
+/**
+ * @file adc.h
+ * @brief ADC 板级驱动
+ * @details 仅配置外设、读取原始码值和处理序列标志；滤波、标定与控制调度由上层完成。
  */
 
-#ifndef APP_APP_LIBRARIES_ADC_H_
-#define APP_APP_LIBRARIES_ADC_H_
+#ifndef APP_BOARD_ADC_H_
+#define APP_BOARD_ADC_H_
 
 #include "DSP2833x_Device.h"
 #include "DSP2833x_Examples.h"
+#include <stdint.h>
+#include "board_config.h"
 
-#define ADC_MODCLK 3
+/* phase 仅表示本次完成的采样阶段，不表示应用控制模式。 */
+#define ADC_PHASE_NONE 0U
+#define ADC_PHASE_VALLEY 1U
+#define ADC_PHASE_PEAK 2U
+/* handler 在原初始化位置绑定到 ADCINT，不在驱动中依赖应用函数名。 */
+void ADC_Init(PINT handler);
+Uint16 ADC_GetPendingPhase(void);
+void ADC_ReadSamples(Uint16 phase, uint16_t raw[4]);
+void ADC_ClearSequence(Uint16 phase);
 
-#define IIR_ALPHA 0.001f           // 平滑系数，越小越平滑，响应越慢，IIR_ALPHA = (2*pi*f_cutoff)/f_sampling
-
-typedef struct
-{
-    float   CH1;
-    float   CH2;
-    float   CH3;
-    float   CH4;
-} AdcFilterState;
-
-/*****************************采样变量结构体*****************/
-typedef struct
-{
-    float   CH1;            // Filtered and calibrated channel values
-    float   CH2;
-    float   CH3;
-    float   CH4;
-    float   CH1_Gain;       // Value = Gain * filtered ADC voltage + Offset
-    float   CH1_Offset;
-    float   CH2_Gain;
-    float   CH2_Offset;
-    float   CH3_Gain;
-    float   CH3_Offset;
-    float   CH4_Gain;
-    float   CH4_Offset;
-    AdcFilterState ValleyFilter;
-    AdcFilterState PeakFilter;
-} AdcValues;
-
-void ADC_Values_Init(AdcValues *adc);
-void Process_Valley_Samples(AdcValues *adc);
-void Process_Peak_Samples(AdcValues *adc);
-
-
-void ADC_Init(void);
-Uint16 Read_ADC_CH0_Value(void);
-interrupt void  adc_isr(void);
-
-
-
-#endif /* APP_APP_LIBRARIES_ADC_H_ */
+#endif /* APP_BOARD_ADC_H_ */

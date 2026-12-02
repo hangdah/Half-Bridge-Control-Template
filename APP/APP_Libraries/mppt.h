@@ -1,3 +1,9 @@
+/**
+ * @file mppt.h
+ * @brief 扰动观察法 MPPT 算法
+ * @details 保留电流参考型与电压参考型实现；尚未接入主控制流程。
+ */
+
 /*
  * mppt.h
  *
@@ -5,11 +11,10 @@
  *      Author: da
  */
 
-#ifndef APP_APP_LIBRARIES_MPPT_H_
-#define APP_APP_LIBRARIES_MPPT_H_
+#ifndef APP_CONTROL_MPPT_H_
+#define APP_CONTROL_MPPT_H_
 
-#include "DSP2833x_Device.h"
-#include "DSP2833x_Examples.h"
+
 
 typedef struct {
     float  Ipv;
@@ -49,4 +54,4 @@ void uinv_dcdc_mppt_run_Vmpp(uinv_dcdc_mppt_t_V *v);
 
 
 
-#endif /* APP_APP_LIBRARIES_MPPT_H_ */
+#endif /* APP_CONTROL_MPPT_H_ */

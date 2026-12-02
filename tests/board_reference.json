@@ -1,0 +1,130 @@
+{
+  "description": "Canonical function-body hashes from the pre-refactor source; comments/whitespace and ISR handler binding identifier are normalized.",
+  "functions": [
+    {
+      "file": "APP/board/epwm.c",
+      "function": "EPWM1_Init",
+      "sha256": "c20808abf08c5198d7f3a3e8036269d43e65aeb3fa6008005284aa36b4bdad77"
+    },
+    {
+      "file": "APP/board/epwm.c",
+      "function": "EPWM_TimeBase_Freeze",
+      "sha256": "8b15e89b31ae59d2611e7790d934d5e389b6e111944d92c0355afaee825a1470"
+    },
+    {
+      "file": "APP/board/epwm.c",
+      "function": "EPWM_TimeBase_Start",
+      "sha256": "50035c2a6b091dd019ae772ea4cc4476b7546e3b3ba861e7fe2eaf4c403bf970"
+    },
+    {
+      "file": "APP/board/epwm.c",
+      "function": "PWM_Disable",
+      "sha256": "2b0aaf0151e278c39996368fa6eb78db022e78330ad056dc95cd9a192fd2c76b"
+    },
+    {
+      "file": "APP/board/epwm.c",
+      "function": "PWM_Enable",
+      "sha256": "b549acf262495871a23416c75a9600a2e62d75db4f2474bc3d5f545a3d22c14a"
+    },
+    {
+      "file": "APP/board/adc.c",
+      "function": "ADC_Init",
+      "sha256": "835a7551b318f05c6eea756652fe501818923dc65fac07d02aa20fdf6925c3a7"
+    },
+    {
+      "file": "APP/board/timer0.c",
+      "function": "Timer0_Init",
+      "sha256": "51700a988bdb5d57bf7ad32d9e3760e159fc383f0c1451947ad7c32351bed54d"
+    },
+    {
+      "file": "APP/board/timer1.c",
+      "function": "Timer1_Init",
+      "sha256": "11d1f9cb0d51446241b847d1fb5a20ffde849a5a25484ab5dadc190b246e54a9"
+    },
+    {
+      "file": "APP/board/timer1.c",
+      "function": "Timer1_Start",
+      "sha256": "c07361b01a4a52e5faa69642775d494b3beb97cefc98ac02d7b12209b551c04e"
+    },
+    {
+      "file": "APP/board/timer1.c",
+      "function": "Timer1_Freeze",
+      "sha256": "54c94633780083c086c8c2decbde7dacf5917958d8df82f59491c1590ad2356c"
+    },
+    {
+      "file": "APP/board/sci.c",
+      "function": "SCIA_Init",
+      "sha256": "f0861d8def9eda6b8e36ed1e1567c092471afc8603d6f6afe8c0071478eb0d9d"
+    },
+    {
+      "file": "APP/board/sci.c",
+      "function": "SCIA_InitGpio",
+      "sha256": "1d351acd4d784a6f46fbeff43e7fac93e04f3cc6cae9535b7714dd2c8f1301ed"
+    },
+    {
+      "file": "APP/board/sci.c",
+      "function": "SCIA_SendByte",
+      "sha256": "9b3a8e37c145956c681dc37f4fa6dab0ff8513f75ed466bc07ddb4a5d1d8d5eb"
+    },
+    {
+      "file": "APP/board/sci.c",
+      "function": "SCIA_SendString",
+      "sha256": "b901dc85886e30ed0bff03571739a56548ea64f571e343cc910d90f30ba5d628"
+    },
+    {
+      "file": "APP/board/sci.c",
+      "function": "SCIA_TryReceiveByte",
+      "sha256": "10426919717ebdb06a6202bad12cfbe9f779b1a5d7f6857549ed98fc39ec929b"
+    },
+    {
+      "file": "APP/board/dac.c",
+      "function": "TLV5620_Init",
+      "sha256": "d5233037f80df5c326631f50acfe35e694cbe421da30e64f4b7b41bfa224975f"
+    },
+    {
+      "file": "APP/board/dac.c",
+      "function": "DAC_InitGpio",
+      "sha256": "85f9332eb73f6191627d8b176430604d34d42d858b872e71bcc0d77b81c73768"
+    },
+    {
+      "file": "APP/board/dac.c",
+      "function": "DAC_SetChannelData",
+      "sha256": "3783847f5a213452bd66a5e4a4e054f484bf1f44e9f46b5b6a1ee6b6af532543"
+    },
+    {
+      "file": "APP/board/led.c",
+      "function": "LED_Init",
+      "sha256": "aa4ec071dda8e0e055fb511d3f5f814c8c503fa756aa62d869aa91b60b1af91a"
+    },
+    {
+      "file": "APP/board/exit.c",
+      "function": "EXTI1_Init",
+      "sha256": "3d00ca5dbdf7d0647a74a394edb099ff4d39551349814479aa83f007b41a8f54"
+    },
+    {
+      "file": "APP/board/exit.c",
+      "function": "EXTI2_Init",
+      "sha256": "e84ec0871b28f455c56d8f77919457accc9c545b39991ec71efda5116635a540"
+    },
+    {
+      "file": "APP/board/board_system.c",
+      "function": "Board_System_Init",
+      "sha256": "c957351aa0b5818fe2978ef67f31cce4bbf2221ae53fbcb2945675445d9de16d"
+    },
+    {
+      "file": "APP/board/board_system.c",
+      "function": "Board_Start",
+      "sha256": "86e13a7203fef39f339d11dbe6a5ffa433acab3df04ea2b9ee77a92923588999"
+    }
+  ],
+  "adc_result_read_order": [
+    "AdcRegs.ADCRESULT0",
+    "AdcRegs.ADCRESULT1",
+    "AdcRegs.ADCRESULT2",
+    "AdcRegs.ADCRESULT3",
+    "AdcRegs.ADCRESULT4",
+    "AdcRegs.ADCRESULT5",
+    "AdcRegs.ADCRESULT6",
+    "AdcRegs.ADCRESULT7"
+  ]
+}

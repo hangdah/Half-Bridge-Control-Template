@@ -1,3 +1,9 @@
+/**
+ * @file led.c
+ * @brief 板载 LED 驱动
+ * @details 封装初始化、状态心跳、通信指示和外部中断指示的 GPIO 操作。
+ */
+
 /*
  * led.c
  *
@@ -52,3 +58,10 @@ void LED_Init(void){
 
 
 
+
+#pragma CODE_SECTION(LED_Heartbeat, ".TI.ramfunc")
+void LED_Heartbeat(void) { LED1_TOGGLE; }
+#pragma CODE_SECTION(LED_ShowInit, ".TI.ramfunc")
+void LED_ShowInit(void) { LED1_ON; }
+void LED_CommunicationToggle(void) { LED6_TOGGLE; }
+void LED_ExternalToggle(void) { LED3_TOGGLE; }

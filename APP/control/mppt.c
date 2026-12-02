@@ -1,3 +1,9 @@
+/**
+ * @file mppt.c
+ * @brief 扰动观察法 MPPT 算法
+ * @details 保留电流参考型与电压参考型实现；尚未接入主控制流程。
+ */
+
 /*
  * mppt.c
  *

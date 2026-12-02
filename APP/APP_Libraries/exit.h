@@ -1,3 +1,9 @@
+/**
+ * @file exit.h
+ * @brief 外部中断驱动
+ * @details 保留按键引脚与触发配置，初始化时绑定应用中断入口，当前主流程未启用。
+ */
+
 /*
  * exit.h
  *
@@ -5,17 +11,17 @@
  *      Author: da
  */
 
-#ifndef APP_APP_LIBRARIES_EXIT_H_
-#define APP_APP_LIBRARIES_EXIT_H_
+#ifndef APP_BOARD_EXIT_H_
+#define APP_BOARD_EXIT_H_
 
 #include "DSP2833x_Device.h"
 #include "DSP2833x_Examples.h"
 
-void EXTI1_Init(void);
-interrupt void EXTI1_IRQn(void);
-void EXTI2_Init(void);
-interrupt void EXTI2_IRQn(void);
+void EXTI1_Init(PINT handler);
+
+void EXTI2_Init(PINT handler);
 
 
 
-#endif /* APP_APP_LIBRARIES_EXIT_H_ */
+
+#endif /* APP_BOARD_EXIT_H_ */

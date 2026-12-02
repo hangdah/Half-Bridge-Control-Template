@@ -1,3 +1,9 @@
+/**
+ * @file led.h
+ * @brief 板载 LED 驱动
+ * @details 封装初始化、状态心跳、通信指示和外部中断指示的 GPIO 操作。
+ */
+
 /*
  * led.h
  *
@@ -5,13 +11,17 @@
  *      Author: da
  */
 
-#ifndef APP_APP_LIBRARIES_LED_H_
-#define APP_APP_LIBRARIES_LED_H_
+#ifndef APP_BOARD_LED_H_
+#define APP_BOARD_LED_H_
 
 #include "DSP2833x_Device.h"
 #include "DSP2833x_Examples.h"
 
 void LED_Init(void);
+void LED_Heartbeat(void);
+void LED_ShowInit(void);
+void LED_CommunicationToggle(void);
+void LED_ExternalToggle(void);
 
 #define LED1_OFF        (GpioDataRegs.GPCSET.bit.GPIO68=1)
 #define LED1_ON         (GpioDataRegs.GPCCLEAR.bit.GPIO68=1)
@@ -43,4 +53,4 @@ void LED_Init(void);
 
 
 
-#endif /* APP_APP_LIBRARIES_LED_H_ */
+#endif /* APP_BOARD_LED_H_ */

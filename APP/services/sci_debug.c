@@ -1,120 +1,19 @@
-/*
- * sci.c
- *
- * SCI-A轮询通信驱动，使用GPIO35发送、GPIO36接收。
+/**
+ * @file sci_debug.c
+ * @brief SCI 波形调试服务
+ * @details 中断内分频保存快照，后台完成 CSV 格式化和发送，发送完成前保持快照不被覆盖。
  */
 
-#include "sci.h"
+#include "sci_debug.h"
 #include "led.h"
 #include <stdint.h>
 
 #if SCI_COMM_ENABLE
-
 #define SCIA_DEBUG_BUFFER_SIZE     64U
 #define SCIA_FIXED_MAX_VALUE       9999.999f
 #define SCIA_FIXED_SCALE           1000.0f
-
-static void SCIA_InitGpio(void);
 static Uint16 SCIA_AppendUnsigned(char *buffer, Uint16 index, Uint32 value);
 static Uint16 SCIA_AppendFixed3(char *buffer, Uint16 index, float value);
-
-SCIA_Debug SCIA_Debug_1;
-
-/**
- * @brief  初始化SCI-A，配置为8位数据、无校验、1位停止位。
- * @param  baud  通信波特率。
- */
-void SCIA_Init(Uint32 baud)
-{
-    Uint32 baudRegister;
-    Uint32 baudDivisor;
-
-    // 检查波特率是否能够转换成有效的16位寄存器值
-    if ((baud == 0UL) || (baud > (SCIA_LSPCLK_HZ / 8UL)))
-    {
-        return;
-    }
-
-    // 使用四舍五入计算BRR，减小高波特率下的误差
-    baudDivisor = 8UL * baud;
-    baudRegister = ((SCIA_LSPCLK_HZ + (baudDivisor / 2UL)) / baudDivisor) - 1UL;
-    if (baudRegister > 0xFFFFUL)
-    {
-        return;
-    }
-
-    // 使能SCI-A外设时钟并配置对应GPIO
-    EALLOW;
-    SysCtrlRegs.PCLKCR0.bit.SCIAENCLK = 1;
-    EDIS;
-    SCIA_InitGpio();
-
-    // 配置期间保持SCI处于软件复位状态
-    SciaRegs.SCICTL1.all = 0x0003;
-    SciaRegs.SCICCR.all = 0x0007;
-    SciaRegs.SCICTL2.all = 0x0000;
-
-    // 根据当前37.5MHz低速外设时钟设置波特率
-    SciaRegs.SCIHBAUD = (Uint16)((baudRegister >> 8) & 0x00FFUL);
-    SciaRegs.SCILBAUD = (Uint16)(baudRegister & 0x00FFUL);
-
-    // 启用收发FIFO，但不启用SCI中断
-    SciaRegs.SCIFFTX.all = 0xE040;
-    SciaRegs.SCIFFRX.all = 0x204F;
-    SciaRegs.SCIFFCT.all = 0x0000;
-
-    // 使能收发功能并退出软件复位
-    SciaRegs.SCICTL1.all = 0x0023;
-}
-
-/**
- * @brief  通过SCI-A发送一个字节。
- */
-void SCIA_SendByte(Uint16 data)
-{
-    // FIFO满时等待硬件移出数据
-    while (SciaRegs.SCIFFTX.bit.TXFFST == 16U)
-    {
-    }
-
-    SciaRegs.SCITXBUF = data & 0x00FFU;
-}
-
-/**
- * @brief  通过SCI-A发送以空字符结尾的字符串。
- */
-void SCIA_SendString(const char *message)
-{
-    Uint16 index;
-
-    if (message == 0)
-    {
-        return;
-    }
-
-    index = 0U;
-    while (message[index] != '\0')
-    {
-        SCIA_SendByte((Uint16)message[index]);
-        index++;
-    }
-}
-
-/**
- * @brief   非阻塞读取一个SCI-A接收字节。
- * @return  1U表示读取成功，0U表示当前无数据或指针无效。
- */
-Uint16 SCIA_TryReceiveByte(Uint16 *data)
-{
-    if ((data == 0) || (SciaRegs.SCIFFRX.bit.RXFFST == 0U))
-    {
-        return 0U;
-    }
-
-    // SCIRXBUF高位包含状态信息，只保留低8位数据
-    *data = SciaRegs.SCIRXBUF.all & 0x00FFU;
-    return 1U;
-}
 
 /**
  * @brief  初始化SCI波形调试对象。
@@ -216,7 +115,7 @@ void SCIA_Debug_Service(SCIA_Debug *p_debug)
     buffer[index] = '\0';
 
     SCIA_SendString(buffer);
-    LED6_TOGGLE;
+    LED_CommunicationToggle();
 
     // 完整发送后释放快照，允许ISR写入下一帧
     p_debug->Request = 0U;
@@ -304,25 +203,6 @@ static Uint16 SCIA_AppendFixed3(char *buffer, Uint16 index, float value)
     buffer[index++] = (char)('0' + (fractionPart % 10U));
 
     return index;
-}
-
-/**
- * @brief  配置SCI-A使用的GPIO35和GPIO36。
- */
-static void SCIA_InitGpio(void)
-{
-    EALLOW;
-
-    // 使能内部上拉，GPIO36接收端使用异步采样
-    GpioCtrlRegs.GPBPUD.bit.GPIO36 = 0;
-    GpioCtrlRegs.GPBPUD.bit.GPIO35 = 0;
-    GpioCtrlRegs.GPBQSEL1.bit.GPIO36 = 3;
-
-    // GPIO36配置为SCIRXDA，GPIO35配置为SCITXDA
-    GpioCtrlRegs.GPBMUX1.bit.GPIO36 = 1;
-    GpioCtrlRegs.GPBMUX1.bit.GPIO35 = 1;
-
-    EDIS;
 }
 
 #endif /* SCI_COMM_ENABLE */

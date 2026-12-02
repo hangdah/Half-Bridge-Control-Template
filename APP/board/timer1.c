@@ -1,3 +1,9 @@
+/**
+ * @file timer1.c
+ * @brief CPU Timer1 慢速任务时钟
+ * @details 初始化后保持停止；应用统一启动时，每 5 ms 执行状态机等慢速任务。
+ */
+
 /*
  * timer1.c
  *
@@ -7,20 +13,18 @@
 
 #include "timer1.h"
 #include "led.h"
-#include "function.h" // 包含模块化后的头文件
 
 
-#pragma CODE_SECTION(Timer1_IRQn, ".TI.ramfunc")
 
 // Timer1_Init 函数保持不变
-void Timer1_Init(float Freq, float Period)          // Freq: CPU 时钟频率，单位是 MHz; Period: 定时器周期，单位是 μs
+void Timer1_Init(float Freq, float Period, PINT handler)          // Freq: CPU 时钟频率，单位是 MHz; Period: 定时器周期，单位是 μs
 {
     EALLOW;                                         // 允许访问受保护寄存器
     SysCtrlRegs.PCLKCR3.bit.CPUTIMER1ENCLK = 1;     // 使能CPU Timer1外设时钟
     EDIS;                                           // 禁止访问受保护寄存器
 
     EALLOW;                                         // 允许访问受保护寄存器
-    PieVectTable.XINT13 = &Timer1_IRQn;             // 设置Timer1中断服务函数
+    PieVectTable.XINT13 = handler;             // 设置Timer1中断服务函数
     EDIS;                                           // 禁止访问受保护寄存器
 
     CpuTimer1.RegsAddr = &CpuTimer1Regs;            // 关联Timer1硬件寄存器
@@ -49,14 +53,3 @@ void Timer1_Freeze(void)
     CpuTimer1Regs.TCR.bit.TSS = 1;                  // 停止并冻结Timer1计数器
 }
 
-interrupt void Timer1_IRQn(void)
-{
-
-    HalfBridgeController *p = GetHalfBridgeHandle();  // 获取指向主控制器的指针
-    EALLOW;
-    LED1_TOGGLE;
-//    SlowP(p);
-    State_M(p);
-    EDIS;
-
-}

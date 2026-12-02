@@ -1,3 +1,9 @@
+/**
+ * @file exit.c
+ * @brief 外部中断驱动
+ * @details 保留按键引脚与触发配置，初始化时绑定应用中断入口，当前主流程未启用。
+ */
+
 /*
  * exit.c
  *
@@ -10,7 +16,7 @@
 #include "DSP2833x_Device.h"
 #include "DSP2833x_Examples.h"
 
-void EXTI1_Init(void)
+void EXTI1_Init(PINT handler)
 {
     EALLOW;
     SysCtrlRegs.PCLKCR3.bit.GPIOINENCLK = 1;    // GPIO input clock
@@ -34,7 +40,7 @@ void EXTI1_Init(void)
     EDIS;
 
     EALLOW; // 修改被保护的寄存器，修改前应添加EALLOW语句
-    PieVectTable.XINT1 = &EXTI1_IRQn;
+    PieVectTable.XINT1 = handler;
     EDIS;   // EDIS的意思是不允许修改被保护的寄存器
 
     PieCtrlRegs.PIEIER1.bit.INTx4 = 1;          // 使能PIE组1的INT4
@@ -47,16 +53,9 @@ void EXTI1_Init(void)
     ERTM;
 }
 
-interrupt void EXTI1_IRQn(void)
-{
-    Uint32 i;
-    for(i=0;i<10000;i++);    //键盘消抖动
-//    while(!KEY_H1);
-//    LED2_TOGGLE;
-    PieCtrlRegs.PIEACK.bit.ACK1=1;
-}
 
-void EXTI2_Init(void)
+
+void EXTI2_Init(PINT handler)
 {
     EALLOW;
     SysCtrlRegs.PCLKCR3.bit.GPIOINENCLK = 1;    // GPIO input clock
@@ -81,7 +80,7 @@ void EXTI2_Init(void)
     EDIS;
 
     EALLOW; // 修改被保护的寄存器，修改前应添加EALLOW语句
-    PieVectTable.XINT2 = &EXTI2_IRQn;
+    PieVectTable.XINT2 = handler;
     EDIS;   // EDIS的意思是不允许修改被保护的寄存器
 
     PieCtrlRegs.PIEIER1.bit.INTx5 = 1;          // 使能PIE组1的INT5
@@ -94,13 +93,6 @@ void EXTI2_Init(void)
     ERTM;
 }
 
-interrupt void EXTI2_IRQn(void)
-{
-    Uint32 i;
-    for(i=0;i<10000;i++);    //键盘消抖动
-//    while(!KEY_H2);
-    LED3_TOGGLE;
-    PieCtrlRegs.PIEACK.bit.ACK1=1;
-}
+
 
 
